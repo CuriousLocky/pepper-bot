@@ -1,6 +1,6 @@
 import json
 import logging
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 from openai import AsyncOpenAI
 
@@ -19,6 +19,58 @@ def _message_to_dict(message: ChatMessage) -> Dict[str, Any]:
     if message.tool_call_id:
         data["tool_call_id"] = message.tool_call_id
     return data
+
+
+def _split_tool_content(content: Any) -> Tuple[str, List[Dict[str, Any]]]:
+    """Split tool content into its text and any non-text (image) parts."""
+    if not isinstance(content, list):
+        return _content_to_text(content), []
+    media = [part for part in content if not (isinstance(part, dict) and part.get("type") == "text")]
+    return _content_to_text(content), media
+
+
+def _wire_messages(messages: List[ChatMessage]) -> List[Dict[str, Any]]:
+    """Convert messages to the standard Chat Completions wire format.
+
+    The Chat Completions spec only allows text in ``tool`` messages, and some
+    backends (e.g. Vertex Gemini behind an OpenAI-compatible proxy) reject image
+    parts there. Tool messages are therefore sent as text, and images returned
+    by a group of tool results are sent in one ``user`` message placed directly
+    after that group, so tool results still directly follow their tool calls.
+    """
+    wire: List[Dict[str, Any]] = []
+    pending_media: List[Dict[str, Any]] = []
+
+    def flush() -> None:
+        if pending_media:
+            wire.append({"role": "user", "content": list(pending_media)})
+            pending_media.clear()
+
+    for message in messages:
+        if message.role != "tool":
+            flush()
+            wire.append(_message_to_dict(message))
+            continue
+        text, media = _split_tool_content(message.content)
+        if media:
+            noun = "image" if len(media) == 1 else "images"
+            text = (
+                f"{text}\n[{len(media)} {noun} returned by this tool call "
+                "will be shown in the next message]"
+            ).strip()
+            pending_media.append({
+                "type": "text",
+                "text": (
+                    f"[Tool output, not a user message] {noun.capitalize()} returned by "
+                    f"tool call {message.tool_call_id}:"
+                ),
+            })
+            pending_media.extend(media)
+        data = _message_to_dict(message)
+        data["content"] = text
+        wire.append(data)
+    flush()
+    return wire
 
 
 def _content_to_text(content: Any) -> str:
@@ -43,7 +95,7 @@ class OpenAIChatCompletionsProvider(ChatProvider):
     async def complete(self, request: ChatRequest) -> ChatResult:
         kwargs: Dict[str, Any] = {
             "model": request.model,
-            "messages": [_message_to_dict(message) for message in request.messages],
+            "messages": _wire_messages(request.messages),
             "temperature": request.temperature,
         }
         if request.max_tokens is not None:
