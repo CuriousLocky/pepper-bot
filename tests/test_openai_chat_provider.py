@@ -59,6 +59,48 @@ def test_user_images_are_untouched():
     assert wire == [{"role": "user", "content": content}]
 
 
+def test_single_leading_system_message_is_unchanged():
+    wire = _wire_messages([
+        ChatMessage(role="system", content="persona"),
+        ChatMessage(role="user", content="hi"),
+    ])
+    assert wire == [{"role": "system", "content": "persona"}, {"role": "user", "content": "hi"}]
+
+
+def test_leading_system_messages_are_merged():
+    wire = _wire_messages([
+        ChatMessage(role="system", content="persona"),
+        ChatMessage(role="system", content="rules"),
+        ChatMessage(role="user", content="hi"),
+    ])
+    assert wire == [{"role": "system", "content": "persona\n\nrules"}, {"role": "user", "content": "hi"}]
+
+
+def test_later_system_messages_become_user_notices():
+    wire = _wire_messages([
+        ChatMessage(role="system", content="persona"),
+        ChatMessage(role="user", content="hi"),
+        ChatMessage(role="assistant", content="hello"),
+        ChatMessage(role="system", content="Alice summoned you."),
+        ChatMessage(role="user", content="contract"),
+    ])
+    assert [m["role"] for m in wire] == ["system", "user", "assistant", "user", "user"]
+    assert wire[0]["content"] == "persona"
+    assert wire[3]["content"] == "[System notice] Alice summoned you."
+
+
+def test_system_notice_after_tool_images_keeps_order():
+    wire = _wire_messages([
+        ChatMessage(role="system", content="persona"),
+        ChatMessage(role="assistant", content="", tool_calls=tool_calls("c1")),
+        ChatMessage(role="tool", content=[{"type": "text", "text": "ok"}, IMG_A], tool_call_id="c1"),
+        ChatMessage(role="system", content="note"),
+    ])
+    assert [m["role"] for m in wire] == ["system", "assistant", "tool", "user", "user"]
+    assert wire[3]["content"][1] == IMG_A
+    assert wire[4]["content"] == "[System notice] note"
+
+
 @pytest.mark.asyncio
 async def test_complete_sends_standard_tool_messages():
     config = Config(

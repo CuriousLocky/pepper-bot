@@ -37,6 +37,12 @@ def _wire_messages(messages: List[ChatMessage]) -> List[Dict[str, Any]]:
     parts there. Tool messages are therefore sent as text, and images returned
     by a group of tool results are sent in one ``user`` message placed directly
     after that group, so tool results still directly follow their tool calls.
+
+    Some backends (again Vertex Gemini behind the proxy) keep only the last
+    ``system`` message as the system instruction, silently dropping the persona
+    when a system notice appears later in the conversation. Leading system
+    messages are therefore merged into one, and later system messages are sent
+    as ``user`` messages marked as system notices.
     """
     wire: List[Dict[str, Any]] = []
     pending_media: List[Dict[str, Any]] = []
@@ -46,7 +52,19 @@ def _wire_messages(messages: List[ChatMessage]) -> List[Dict[str, Any]]:
             wire.append({"role": "user", "content": list(pending_media)})
             pending_media.clear()
 
-    for message in messages:
+    leading_system: List[str] = []
+    index = 0
+    while index < len(messages) and messages[index].role == "system":
+        leading_system.append(_content_to_text(messages[index].content))
+        index += 1
+    if leading_system:
+        wire.append({"role": "system", "content": "\n\n".join(text for text in leading_system if text)})
+
+    for message in messages[index:]:
+        if message.role == "system":
+            flush()
+            wire.append({"role": "user", "content": f"[System notice] {_content_to_text(message.content)}"})
+            continue
         if message.role != "tool":
             flush()
             wire.append(_message_to_dict(message))

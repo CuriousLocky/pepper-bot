@@ -375,11 +375,30 @@ class ConversationService:
         incoming: IncomingMessage,
         reply_to_id: Optional[str],
     ) -> ConversationMessage:
+        author = self._actor_for_user(incoming.user_id, incoming.user_name, is_bot=False)
+        if incoming.is_command and not incoming.text and not incoming.attachments:
+            message = ConversationMessage(
+                id=thread.next_message_id(),
+                role="system",
+                author=Actor(name="System", is_bot=True),
+                content=self._summon_notice(author, reply_to_id),
+                reply_to=reply_to_id,
+                telegram_refs=incoming.telegram_refs or [TelegramRef(chat_id=incoming.chat_id, message_id=incoming.telegram_message_id)],
+                created_at=incoming.created_at,
+                metadata={
+                    "kind": "summon",
+                    "summoned_by": author.id,
+                    "telegram_user_name": incoming.user_name,
+                    "telegram_username": incoming.telegram_username,
+                },
+            )
+            self.history.add_message(thread, message)
+            return message
         message = ConversationMessage(
             id=thread.next_message_id(),
             role="user",
-            author=self._actor_for_user(incoming.user_id, incoming.user_name, is_bot=False),
-            content=incoming.text or ("[Image]" if incoming.attachments else "Hello!"),
+            author=author,
+            content=incoming.text or "[Image]",
             reply_to=reply_to_id,
             telegram_refs=incoming.telegram_refs or [TelegramRef(chat_id=incoming.chat_id, message_id=incoming.telegram_message_id)],
             attachments=incoming.attachments,
@@ -388,6 +407,21 @@ class ConversationService:
         )
         self.history.add_message(thread, message)
         return message
+
+    def _summon_notice(self, author: Actor, reply_to_id: Optional[str]) -> str:
+        who = f"{author.name} (user_id {author.id})" if author.id is not None else author.name
+        notice = (
+            f"{who} summoned you with the /{self.config.bot.command} command without writing anything else. "
+            "This is a system notice, not something they said."
+        )
+        if reply_to_id:
+            notice += (
+                f" They sent the command as a reply to message {reply_to_id}, "
+                "so they most likely want you to respond to that message."
+            )
+        else:
+            notice += " Respond to them naturally in the context of the conversation."
+        return notice
 
     def _message_from_reference(
         self,
