@@ -7,7 +7,9 @@ from config import Config
 from memory import MemoryManager
 from websearch import web_search
 from get_url_content import get_url_content
-from image_gen import generate_image
+from image_gen import generate_image, image_edit
+from pepperbot.tools.registry import image_tools
+from pepperbot.tools.image_references import resolve_references
 from random import randint
 import os
 
@@ -58,27 +60,7 @@ class LLMClient:
 
     def _define_all_tools(self) -> List[Dict[str, Any]]:
         tool_list = [
-            {
-                "type": "function",
-                "function": {
-                    "name": "generate_image",
-                    "description": "Generate an image based on a description.",
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "description": {
-                                "type": "string",
-                                "description": "The detailed description of the image to generate."
-                            },
-                            "msg_id": {
-                                "type": "integer",
-                                "description": "Optional. The message ID of an image in chat history to use as input reference."
-                            }
-                        },
-                        "required": ["description"]
-                    }
-                }
-            },
+            *image_tools(self.config),
             {
                 "type": "function",
                 "function": {
@@ -302,56 +284,32 @@ class LLMClient:
         results = []
         for tool_call in tool_calls:
             function_name = tool_call.function.name
-            function_args = json.loads(tool_call.function.arguments)
             
             tool_output = ""
             try:
-                if function_name == "generate_image":
-                    msg_id = function_args.get("msg_id")
-                    image_input = None
-                    
-                    if msg_id is not None:
-                        if tool_context and "chat_history" in tool_context:
-                            hist = tool_context["chat_history"]
-                            # Find message by internal ID
-                            target_msg = next((m for m in hist.messages if m.message_id == msg_id), None)
-                            if target_msg:
-                                if target_msg.image_url:
-                                    image_input = target_msg.image_url
-                                else:
-                                    tool_output = f"Error: Message {msg_id} does not contain an image."
-                                    # Skip generation if validation fails
-                                    results.append({
-                                        "tool_call_id": tool_call.id,
-                                        "role": "tool",
-                                        "name": function_name,
-                                        "content": tool_output,
-                                    })
-                                    continue
-                            else:
-                                tool_output = f"Error: Message {msg_id} not found."
-                                results.append({
-                                    "tool_call_id": tool_call.id,
-                                    "role": "tool",
-                                    "name": function_name,
-                                    "content": tool_output,
-                                })
-                                continue
-                        else:
-                            tool_output = "Error: Chat history context not available."
-                            results.append({
-                                "tool_call_id": tool_call.id,
-                                "role": "tool",
-                                "name": function_name,
-                                "content": tool_output,
-                            })
-                            continue
+                function_args = json.loads(tool_call.function.arguments)
+                if function_name in {"image_generation", "image_edit"}:
+                    if function_name == "image_edit":
+                        if not self.config.image_edit.enabled:
+                            raise ValueError("Image editing is disabled.")
+                        hist = (tool_context or {}).get("chat_history")
+                        if hist is None:
+                            raise ValueError("Chat history context not available.")
 
-                    success, full_res_base64, resized_base64, text_content = await generate_image(
-                        function_args["description"], 
-                        self.config, 
-                        image_base64=image_input
-                    )
+                        def message_images(mid):
+                            msg = next((m for m in hist.messages if m.message_id == int(mid[1:])), None)
+                            if msg is None:
+                                return None
+                            return [msg.image_url] if msg.image_url else []
+
+                        refs = resolve_references(function_args, self.config.image_edit.max_reference_images,
+                                                  message_images, lambda uri: uri)
+                        result = await image_edit(function_args["description"], self.config, refs)
+                    else:
+                        if set(function_args) - {"description"}:
+                            raise ValueError("image_generation accepts only text; use image_edit for reference images.")
+                        result = await generate_image(function_args["description"], self.config)
+                    success, full_res_base64, resized_base64, text_content = result
                     
                     if success and full_res_base64:
                         tool_output = "The image is successfully generated and will attach to the next message"

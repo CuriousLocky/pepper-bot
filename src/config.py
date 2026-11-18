@@ -2,7 +2,7 @@ import yaml
 from pathlib import Path
 from pydantic import BaseModel, Field
 from typing import List, Optional
-from pepperbot.config import ImageGenerationConfig
+from pepperbot.config import ImageEditConfig, ImageGenerationConfig
 
 class BotConfig(BaseModel):
     token: str
@@ -84,6 +84,7 @@ class Config(BaseModel):
     memory: MemoryConfig = Field(default_factory=MemoryConfig)
     search: SearchConfig = Field(default_factory=SearchConfig)
     image_generation: ImageGenerationConfig = Field(default_factory=ImageGenerationConfig)
+    image_edit: ImageEditConfig = Field(default_factory=ImageEditConfig)
     tool_model: ToolModelConfig = Field(default_factory=ToolModelConfig)
     black_list: BlackListConfig = Field(default_factory=BlackListConfig)
     skills: SkillsConfig = Field(default_factory=SkillsConfig)

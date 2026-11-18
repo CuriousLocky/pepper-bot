@@ -6,7 +6,8 @@ from random import randint
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from get_url_content import get_url_content
-from image_gen import generate_image
+from image_gen import generate_image, image_edit
+from pepperbot.tools.image_references import resolve_references
 from websearch import web_search
 
 from pepperbot.config import Config
@@ -72,8 +73,8 @@ class ToolExecutor:
                 for image in profile.images
             ]
             return profile.content()
-        if name == "generate_image":
-            return await self._generate_image(args, tool_call.id, runtime)
+        if name in {"image_generation", "image_edit"}:
+            return await self._image_tool(name, args, tool_call.id, runtime)
         if name == "add_short_term_memory":
             await self.memory_manager.add_short_term_event(str(args.get("content", "")))
             return "Short-term memory added successfully."
@@ -125,28 +126,25 @@ class ToolExecutor:
             return await self._fetch_skill(str(args.get("skill_name", "")))
         return f"Unknown tool: {name}"
 
-    async def _generate_image(self, args: Dict[str, Any], tool_call_id: str, runtime: ToolRuntime) -> str:
-        msg_id = args.get("msg_id")
-        image_input = None
-        if msg_id:
-            normalized_msg_id = str(msg_id)
-            if normalized_msg_id.isdigit():
-                normalized_msg_id = f"m{normalized_msg_id}"
-            target = runtime.thread.get_message(normalized_msg_id)
-            if not target:
-                return f"Error: Message {msg_id} not found."
-            image_attachment = next((a for a in target.attachments if a.kind == "image"), None)
-            if not image_attachment:
-                return f"Error: Message {msg_id} does not contain an image."
-            image_input = runtime.attachment_store.read_data_uri(image_attachment)
-            if not image_input:
-                return f"Error: Image attachment for message {msg_id} is unavailable."
+    async def _image_tool(self, name: str, args: Dict[str, Any], tool_call_id: str, runtime: ToolRuntime) -> str:
+        prompt = args.get("description")
+        if not isinstance(prompt, str) or not prompt.strip():
+            return "Error: description must be non-empty text."
+        if name == "image_edit":
+            if not self.config.image_edit.enabled:
+                return "Image editing is disabled."
+            def message_images(mid):
+                target = runtime.thread.get_message(mid)
+                return [a for a in target.attachments if a.kind == "image"] if target else None
 
-        success, full_res_base64, resized_base64, text_content = await generate_image(
-            str(args.get("description", "")),
-            self.config,
-            image_base64=image_input,
-        )
+            refs = resolve_references(args, self.config.image_edit.max_reference_images,
+                                      message_images, runtime.attachment_store.read_data_uri)
+            result = await image_edit(prompt, self.config, refs)
+        else:
+            if set(args) - {"description"}:
+                return "Error: image_generation accepts only text; use image_edit for reference images."
+            result = await generate_image(prompt, self.config)
+        success, full_res_base64, resized_base64, text_content = result
         if not success or not full_res_base64:
             return f"Failed to generate image. Model output:\n{text_content}"
         runtime.generated_images.append(full_res_base64)

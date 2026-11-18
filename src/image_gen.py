@@ -5,7 +5,7 @@ from io import BytesIO
 from typing import Any
 
 import requests
-from openai import AsyncOpenAI
+from openai import APIStatusError, AsyncOpenAI
 from PIL import Image
 
 from pepperbot.config import Config
@@ -72,17 +72,33 @@ def _prepare_image(source: bytes | str, scale: float, timeout: float) -> tuple[s
 
 
 async def generate_image(
-    prompt: str, config: Config, image_base64: str | None = None,
+    prompt: str, config: Config,
 ) -> tuple[bool, str | None, str | None, str]:
     """Return (success, full-resolution data URI, history-preview data URI, text)."""
-    settings = config.image_generation
+    return await _request_image(prompt, config, edit=False)
+
+
+async def image_edit(prompt: str, config: Config, references: list[str]):
+    return await _request_image(prompt, config, edit=True, references=references)
+
+
+def _upload(reference: str, pos: int):
+    header, _, encoded = reference.partition(",")
+    if not header.startswith("data:image/") or not header.endswith(";base64"):
+        raise ValueError(f"Reference {pos}: expected a base64 image attachment.")
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+        with Image.open(BytesIO(raw)) as source:
+            fmt = source.format
+            return (f"reference-{pos}.{fmt.lower()}", raw, Image.MIME[fmt])
+    except (ValueError, OSError, KeyError) as exc:
+        raise ValueError(f"Reference {pos}: unreadable image; ask for it to be resent.") from exc
+
+
+async def _request_image(prompt: str, config: Config, *, edit: bool, references: list[str] | None = None):
+    settings = config.image_edit if edit else config.image_generation
     if not settings.enabled:
-        return False, None, None, "Image generation is disabled."
-    if image_base64 is not None and not settings.accepts_image_input():
-        return False, None, None, (
-            "This image backend is configured for text-to-image only and cannot use a reference image. "
-            "Use an image-editing model with image_generation.supports_image_input enabled."
-        )
+        return False, None, None, "Image editing is disabled." if edit else "Image generation is disabled."
 
     try:
         async with AsyncOpenAI(
@@ -91,10 +107,27 @@ async def generate_image(
             timeout=settings.timeout_seconds,
         ) as client:
             params = dict(settings.request_params)
-            if settings.api_format == "images_generations":
-                if image_base64 is not None:
-                    params[settings.image_input_field] = image_base64
-                response = await client.images.generate(model=settings.model, prompt=prompt, extra_body=params)
+            if edit or settings.api_format == "images_generations":
+                if edit:
+                    if not isinstance(references, list) or not 1 <= len(references) <= settings.max_reference_images:
+                        raise ValueError(f"Expected 1–{settings.max_reference_images} reference images.")
+                    files = [_upload(ref, i) for i, ref in enumerate(references, 1)]
+                    try:
+                        response = await client.images.edit(model=settings.model, prompt=prompt,
+                                                            image=files[0] if len(files) == 1 else files,
+                                                            extra_body=params)
+                    except APIStatusError as exc:
+                        if len(files) > 1 and exc.status_code in {400, 413, 415, 422, 501}:
+                            detail = exc.body.get("message") if isinstance(exc.body, dict) else None
+                            return False, None, None, (
+                                f"The edit endpoint rejected this {len(files)}-reference request (HTTP {exc.status_code}). "
+                                f"Provider: {str(detail or 'No detail available')[:400]}. "
+                                "Check image format, size and endpoint reference limits. If only single-image edits "
+                                "are supported, ask which reference to use; do not silently drop images."
+                            )
+                        raise
+                else:
+                    response = await client.images.generate(model=settings.model, prompt=prompt, extra_body=params)
                 # SiliconFlow returns images[], often also data[]. OpenAI-compatible
                 # providers may return data[].b64_json instead of a URL.
                 images = _get(response, "data") or _get(response, "images")
@@ -103,15 +136,9 @@ async def generate_image(
                 source = _image_source(images[0])
                 text = _text(_get(images[0], "revised_prompt"))
             else:
-                content: Any = prompt
-                if image_base64 is not None:
-                    content = [
-                        {"type": "text", "text": prompt},
-                        {"type": "image_url", "image_url": {"url": image_base64}},
-                    ]
                 params.setdefault("temperature", 1.0)
                 response = await client.chat.completions.create(
-                    model=settings.model, messages=[{"role": "user", "content": content}], extra_body=params,
+                    model=settings.model, messages=[{"role": "user", "content": prompt}], extra_body=params,
                 )
                 choices = _get(response, "choices")
                 if not choices:
@@ -128,5 +155,5 @@ async def generate_image(
         )
         return True, full_res, preview, text
     except Exception as exc:
-        logger.exception("Image generation failed (%s)", settings.api_format)
+        logger.exception("Image request failed (%s)", "images_edits" if edit else settings.api_format)
         return False, None, None, str(exc)

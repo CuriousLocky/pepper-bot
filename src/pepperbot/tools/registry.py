@@ -3,22 +3,35 @@ from typing import Any, Dict, List
 from pepperbot.config import Config
 
 
+def image_tools(config: Config) -> List[Dict[str, Any]]:
+    tools = []
+    for name, enabled in (("image_generation", config.image_generation.enabled), ("image_edit", config.image_edit.enabled)):
+        if not enabled:
+            continue
+        properties = {"description": {"type": "string", "description": "Self-contained prompt; the image backend does not receive chat history."}}
+        if name == "image_edit":
+            properties["references"] = {
+                "type": "array", "minItems": 1, "maxItems": config.image_edit.max_reference_images,
+                "description": "Reference images in prompt order. For messages with multiple images, specify image_index.",
+                "items": {"type": "object", "required": ["msg_id"], "additionalProperties": False,
+                         "properties": {
+                             "msg_id": {"type": "string", "pattern": "^m[0-9]+$", "description": "Internal message ID, e.g. m12 (also for legacy [msg 12])."},
+                             "image_index": {"type": "integer", "minimum": 1, "description": "1-based position among images in this message."},
+                         }},
+            }
+        tools.append({"type": "function", "function": {
+            "name": name,
+            "description": "Edit a referenced image according to the description." if name == "image_edit" else "Generate a new image from text alone.",
+            "parameters": {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False},
+        }})
+    return tools
+
+
 class ToolRegistry:
     def __init__(self, config: Config):
         self.config = config
 
     def chat_tools(self) -> List[Dict[str, Any]]:
-        image_properties: Dict[str, Any] = {
-            "description": {
-                "type": "string",
-                "description": "A self-contained image prompt including relevant subjects, style and details from the conversation. The image backend does not receive chat history.",
-            },
-        }
-        if self.config.image_generation.accepts_image_input():
-            image_properties["msg_id"] = {
-                "type": "string",
-                "description": "Optional internal message ID of a reference image in thread history, such as m12.",
-            }
         tools = [
             {
                 "type": "function",
@@ -32,18 +45,7 @@ class ToolRegistry:
                     },
                 },
             },
-            {
-                "type": "function",
-                "function": {
-                    "name": "generate_image",
-                    "description": "Generate an image based on a description.",
-                    "parameters": {
-                        "type": "object",
-                        "properties": image_properties,
-                        "required": ["description"],
-                    },
-                },
-            },
+            *image_tools(self.config),
             {
                 "type": "function",
                 "function": {

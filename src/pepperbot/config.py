@@ -83,33 +83,34 @@ class SearchConfig(BaseModel):
     tavily_api_key: Optional[str] = None
 
 
-class ImageGenerationConfig(BaseModel):
+class ImageBackendConfig(BaseModel):
     enabled: bool = False
     api_url: Optional[str] = None
     api_key: Optional[str] = None
-    model: str = "dall-e-3"
-    api_format: Literal["chat_completions", "images_generations"] = "chat_completions"
     request_params: Dict[str, Any] = Field(default_factory=dict)
-    supports_image_input: Optional[bool] = None
-    image_input_field: Literal["image", "input_image"] = "image"
     timeout_seconds: float = Field(default=180, gt=0)
     resolution_scale: float = Field(default=0.5, gt=0)
-
-    def accepts_image_input(self) -> bool:
-        if self.supports_image_input is not None:
-            return self.supports_image_input
-        return self.api_format == "chat_completions"
 
     @model_validator(mode="after")
     def validate_request_params(self):
         reserved = {"model", "prompt", "messages", "image", "input_image", "stream"}
         conflicts = reserved.intersection(self.request_params)
         if conflicts:
-            raise ValueError(f"image_generation.request_params cannot override: {', '.join(sorted(conflicts))}")
+            raise ValueError(f"request_params cannot override: {', '.join(sorted(conflicts))}")
         for name in ("n", "batch_size"):
             if name in self.request_params and self.request_params[name] != 1:
-                raise ValueError(f"image_generation.request_params.{name} must be 1; the tool returns one image per call")
+                raise ValueError(f"request_params.{name} must be 1; the tool returns one image per call")
         return self
+
+
+class ImageGenerationConfig(ImageBackendConfig):
+    model: str = "dall-e-3"
+    api_format: Literal["chat_completions", "images_generations"] = "chat_completions"
+
+
+class ImageEditConfig(ImageBackendConfig):
+    model: str = "gpt-image-2"
+    max_reference_images: int = Field(default=1, ge=1, strict=True)
 
 
 class ToolModelConfig(BaseModel):
@@ -183,6 +184,7 @@ class Config(BaseModel):
     memory: MemoryConfig = Field(default_factory=MemoryConfig)
     search: SearchConfig = Field(default_factory=SearchConfig)
     image_generation: ImageGenerationConfig = Field(default_factory=ImageGenerationConfig)
+    image_edit: ImageEditConfig = Field(default_factory=ImageEditConfig)
     tool_model: ToolModelConfig = Field(default_factory=ToolModelConfig)
     black_list: BlackListConfig = Field(default_factory=BlackListConfig)
     skills: SkillsConfig = Field(default_factory=SkillsConfig)
