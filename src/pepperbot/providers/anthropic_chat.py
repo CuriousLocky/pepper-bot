@@ -81,7 +81,14 @@ class AnthropicChatProvider(ChatProvider):
                 for fn in (tool["function"] for tool in request.tools)
             ]
 
-        response = await self.client.messages.create(**params)
+        use_stream = self.config.chat_backend.stream
+        if use_stream is None:
+            use_stream = self.config.api.stream
+        if use_stream:
+            async with self.client.messages.stream(**params) as stream:
+                response = await stream.get_final_message()
+        else:
+            response = await self.client.messages.create(**params)
         text = "".join(block.text for block in response.content if block.type == "text")
         calls = [
             ToolCall(block.id, block.name, block.input, json.dumps(block.input, ensure_ascii=False))

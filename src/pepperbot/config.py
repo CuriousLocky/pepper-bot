@@ -27,6 +27,7 @@ ProviderName = Literal["openai_chat", "openai_responses", "anthropic"]
 
 class ApiConfig(BaseModel):
     provider: ProviderName = "openai_chat"
+    stream: bool = True
     url: str
     key: str
     model: str
@@ -42,6 +43,7 @@ class ApiConfig(BaseModel):
 
 
 class ChatBackendConfig(BaseModel):
+    stream: Optional[bool] = None
     provider: Optional[ProviderName] = None
     prompt_caching: bool = True
     api_url: str = ""
@@ -127,6 +129,7 @@ class ImageEditConfig(ImageBackendConfig):
 
 
 class ToolModelConfig(BaseModel):
+    stream: Optional[bool] = None
     provider: Optional[ProviderName] = None
     prompt_caching: bool = True
     api_url: str = ""

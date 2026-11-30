@@ -1,6 +1,8 @@
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
 
 from pepperbot.config import Config
 from pepperbot.providers.base import ChatMessage, ChatRequest
@@ -47,6 +49,28 @@ def test_tool_provider_independent_of_chat_override():
     assert config.tool_model_name() == "claude"
 
 
+@pytest.mark.parametrize("factory,api_stream,chat_stream,tool_stream", [
+    (create_tool_provider, False, True, None),
+    (create_tool_provider, True, True, False),
+    (create_chat_provider, True, False, True),
+])
+def test_non_streaming_inheritance_and_override(factory, api_stream, chat_stream, tool_stream):
+    config = Config(
+        bot={"token": "test"},
+        api={"provider": "anthropic", "url": "", "key": "test", "model": "claude", "stream": api_stream},
+        chat_backend={"stream": chat_stream},
+        tool_model={"stream": tool_stream},
+    )
+    request = ChatRequest("claude", [ChatMessage("user", "question")], max_tokens=64)
+    provider = factory(config)
+    provider.client.messages.stream = MagicMock(side_effect=AssertionError("unexpected stream"))
+    provider.client.messages.create = AsyncMock(return_value=SimpleNamespace(
+        content=[SimpleNamespace(type="text", text="answer")], stop_reason="end_turn",
+    ))
+    assert asyncio.run(provider.complete(request)).text == "answer"
+    assert provider.client.messages.create.await_args.kwargs["cache_control"] == {"type": "ephemeral"}
+
+
 def test_anthropic_cached_tool_round_trip():
     config = Config(
         bot={"token": "test"},
@@ -54,22 +78,27 @@ def test_anthropic_cached_tool_round_trip():
         chat_backend={"provider": "anthropic", "api_key": "test", "model": "claude"},
     )
     provider = create_chat_provider(config)
-    create = AsyncMock(return_value=SimpleNamespace(
+    stream = AsyncMock()
+    stream.get_final_message.return_value = SimpleNamespace(
         content=[
             SimpleNamespace(type="text", text="Checking"),
             SimpleNamespace(type="tool_use", id="call1", name="lookup", input={"id": 1}),
         ],
         stop_reason="tool_use",
-    ))
-    provider.client.messages.create = create
+    )
+    manager = MagicMock()
+    manager.__aenter__.return_value = stream
+    provider.client.messages.stream = MagicMock(return_value=manager)
     schema = {"type": "object", "properties": {"id": {"type": "integer"}}}
     request = ChatRequest(
         model=config.chat_model(),
+        max_tokens=32768,
         messages=[ChatMessage("system", "persona"), ChatMessage("user", "question")],
         tools=[{"type": "function", "function": {"name": "lookup", "parameters": schema}}],
     )
     result = asyncio.run(provider.complete(request))
-    payload = create.await_args.kwargs
+    payload = provider.client.messages.stream.call_args.kwargs
+    assert payload["max_tokens"] == 32768
     assert payload["system"] == [{"type": "text", "text": "persona", "cache_control": {"type": "ephemeral"}}]
     assert payload["cache_control"] == {"type": "ephemeral"}
     assert payload["tools"][0]["input_schema"] == schema
@@ -85,7 +114,7 @@ def test_anthropic_cached_tool_round_trip():
     config.chat_backend.prompt_caching = False
     request.allow_tools = False
     asyncio.run(provider.complete(request))
-    payload = create.await_args.kwargs
+    payload = provider.client.messages.stream.call_args.kwargs
     assert "cache_control" not in payload and "cache_control" not in payload["system"][0]
     assert "tools" not in payload
     assert payload["messages"][-2]["content"][-1] == {

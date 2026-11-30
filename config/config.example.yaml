@@ -17,6 +17,7 @@ admin:
   context_preview_chars: 2000
 
 api:
+  stream: true # Anthropic API streaming; keep enabled for high max_tokens.
   # Default for chat_backend and tool_model: openai_chat or anthropic.
   # For Anthropic set a Claude model and its base URL (or "" for the SDK default).
   # Embeddings and image generation/editing require separate OpenAI-compatible settings in that case.
@@ -28,6 +29,7 @@ api:
   supports_vision: false
 
 chat_backend:
+  stream: null # Inherit api.stream; true/false overrides it for chat.
   # Available: openai_chat, anthropic (native Messages API).
   provider: null # Inherit api.provider. If overriding it, specify a matching model.
   # URL/key inherit only for the same provider, otherwise use SDK defaults.
@@ -181,6 +183,7 @@ image_edit:
   resolution_scale: 0.5
 
 tool_model:
+  stream: null # Inherit api.stream; true/false overrides it for tool requests.
   # Summarization, spam classification, and memory maintenance.
   provider: null # Inherit api.provider independently of chat_backend.provider.
   # Empty URL/key reuse matching chat settings, then matching api settings.

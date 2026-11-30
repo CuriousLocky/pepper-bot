@@ -24,6 +24,7 @@ def create_tool_provider(config: Config) -> ChatProvider:
         api_key=tool.api_key or (config.chat_api_key() if same_chat else ""),
         model=config.tool_model_name(),
         prompt_caching=tool.prompt_caching,
+        stream=tool.stream,
     )
     return create_chat_provider(config.model_copy(update={"chat_backend": backend}))
 
