@@ -2,7 +2,7 @@ import yaml
 from pathlib import Path
 from pydantic import BaseModel, Field
 from typing import List, Optional
-from pepperbot.config import ImageEditConfig, ImageGenerationConfig
+from pepperbot.config import ApiConfig, ChatRoutingConfig, ImageEditConfig, ImageGenerationConfig, ToolModelConfig
 
 class BotConfig(BaseModel):
     token: str
@@ -10,12 +10,6 @@ class BotConfig(BaseModel):
     command: str = "pepper"
     name: str = "Pepper"
     nicknames: List[str] = []
-
-class ApiConfig(BaseModel):
-    url: str
-    key: str
-    model: str
-    supports_vision: bool = False
 
 class ModelParams(BaseModel):
     temperature: float = 0.7
@@ -32,11 +26,6 @@ class SearchConfig(BaseModel):
     google_api_key: Optional[str] = None
     google_cse_id: Optional[str] = None
     tavily_api_key: Optional[str] = None
-
-class ToolModelConfig(BaseModel):
-    api_url: str = ""
-    api_key: str = ""
-    model: str = "gpt-4o-mini"
 
 class MemoryShortConfig(BaseModel):
     selective: bool = True
@@ -76,7 +65,7 @@ class SkillsConfig(BaseModel):
     enabled: bool = True
     root_path: str = "skills"
 
-class Config(BaseModel):
+class Config(ChatRoutingConfig):
     bot: BotConfig
     api: ApiConfig
     model_params: ModelParams

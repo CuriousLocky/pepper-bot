@@ -10,6 +10,8 @@ from datetime import datetime, timedelta, timezone
 from typing import List, Dict, Optional, Any, Union, Tuple
 from pydantic import BaseModel, field_validator
 from openai import AsyncOpenAI, OpenAI
+from pepperbot.providers.base import ChatMessage, ChatRequest
+from pepperbot.providers.factory import create_tool_provider
 
 logger = logging.getLogger(__name__)
 
@@ -112,8 +114,10 @@ class MemoryManager:
         
         # Setup Embedding Function
         embedding_backend = getattr(config, "embedding_backend", None)
-        api_key = getattr(embedding_backend, "api_key", "") or getattr(config.memory, "api_key", "") or config.api.key
-        api_url = getattr(embedding_backend, "api_url", "") or getattr(config.memory, "api_url", "") or config.api.url
+        api_key = (getattr(embedding_backend, "api_key", "") or getattr(config.memory, "api_key", "")
+                   or config.api.openai_key or None)
+        api_url = (getattr(embedding_backend, "api_url", "") or getattr(config.memory, "api_url", "")
+                   or config.api.openai_url or None)
         embedding_model = getattr(embedding_backend, "model", "") or getattr(config.memory, "embedding_model", "text-embedding-3-small")
         self.embedding_fn = ChromaEmbeddingFunction(
             api_key=api_key,
@@ -125,9 +129,7 @@ class MemoryManager:
         self.async_client = AsyncOpenAI(api_key=api_key, base_url=api_url)
         
         # Setup Tool Model Client for migration and classification
-        tool_api_key = config.tool_model.api_key or config.api.key
-        tool_api_url = config.tool_model.api_url or config.api.url
-        self.tool_client = AsyncOpenAI(api_key=tool_api_key, base_url=tool_api_url)
+        self.tool_provider = create_tool_provider(config)
         self.collection_bases = ("short_term", "long_term", "users")
         self.active_collection_names = {base: self._collection_name(base) for base in self.collection_bases}
         self._cleanup_stale_vector_collections()
@@ -675,7 +677,6 @@ class MemoryManager:
 
     async def _classify_batch(self, batch: List[MemoryEvent]) -> Tuple[List[int], List[int]]:
         """Classify a batch of entries using tool calling."""
-        from openai.types.chat import ChatCompletionMessageParam
         
         entries_text = ""
         for idx, event in enumerate(batch):
@@ -737,25 +738,17 @@ Use the provided tools to classify each entry. Each entry should be classified e
         
         for attempt in range(max_retries):
             try:
-                messages: List[ChatCompletionMessageParam] = [
-                    {"role": "user", "content": prompt}
-                ]
-                
-                response = await self.tool_client.chat.completions.create(
-                    model=self.config.tool_model.model,
-                    messages=messages,
+                response = await self.tool_provider.complete(ChatRequest(
+                    model=self.config.tool_model_name(),
+                    messages=[ChatMessage("user", prompt)],
                     tools=tools,
-                    tool_choice="auto",
                     temperature=0.1
-                )
-                
-                response_message = response.choices[0].message
-                
-                if response_message.tool_calls:
-                    for tool_call in response_message.tool_calls:
-                        function_name = tool_call.function.name
-                        import json
-                        function_args = json.loads(tool_call.function.arguments)
+                ))
+
+                if response.tool_calls:
+                    for tool_call in response.tool_calls:
+                        function_name = tool_call.name
+                        function_args = tool_call.arguments
                         
                         if function_name == "classify_knowledge":
                             indices = function_args.get("indices", [])

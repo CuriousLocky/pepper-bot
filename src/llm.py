@@ -1,7 +1,8 @@
 import json
 import re
 from datetime import datetime
-from openai import AsyncOpenAI
+from pepperbot.providers.base import ChatMessage, ChatRequest, ToolCall
+from pepperbot.providers.factory import create_chat_provider
 from typing import List, Dict, Any, Optional, Tuple
 from config import Config
 from memory import MemoryManager
@@ -17,18 +18,6 @@ class LLMClient:
     def __init__(self, config: Config, memory_manager: MemoryManager):
         self.config = config
         self.memory_manager = memory_manager
-        self.client = AsyncOpenAI(
-            api_key=config.api.key,
-            base_url=config.api.url
-        )
-        
-        # Tool model client for memory consolidation
-        tool_api_key = config.tool_model.api_key or config.api.key
-        tool_api_url = config.tool_model.api_url or config.api.url
-        self.tool_client = AsyncOpenAI(
-            api_key=tool_api_key,
-            base_url=tool_api_url
-        )
         
         all_tools = self._define_all_tools()
         
@@ -280,14 +269,14 @@ class LLMClient:
             ])
         return tool_list
 
-    async def _execute_tools(self, tool_calls: List[Any], tool_context: Dict[str, Any] = None) -> List[Dict[str, Any]]:
+    async def _execute_tools(self, tool_calls: List[ToolCall], tool_context: Dict[str, Any] = None) -> List[Dict[str, Any]]:
         results = []
         for tool_call in tool_calls:
-            function_name = tool_call.function.name
+            function_name = tool_call.name
             
             tool_output = ""
             try:
-                function_args = json.loads(tool_call.function.arguments)
+                function_args = tool_call.arguments
                 if function_name in {"image_generation", "image_edit"}:
                     if function_name == "image_edit":
                         if not self.config.image_edit.enabled:
@@ -476,27 +465,24 @@ class LLMClient:
         new_messages = []
 
         try:
-            # Prepare common arguments
-            kwargs = {
-                "model": self.config.api.model,
-                "messages": full_messages,
-                "tools": self.chat_tools,
-                "tool_choice": "auto",
-                "temperature": self.config.model_params.temperature,
-                "max_tokens": self.config.context.max_ai_response_token,
-            }
-            if self.config.model_params.reasoning_effort:
-                kwargs["reasoning_effort"] = self.config.model_params.reasoning_effort
-
-            response = await self.client.chat.completions.create(**kwargs)
-            
-            response_message = response.choices[0].message
-            new_messages.append(response_message.model_dump())
-            response_message_content = self._clean_response(response_message.content or "")
+            provider = create_chat_provider(self.config)
+            request = ChatRequest(
+                model=self.config.chat_model(),
+                messages=[ChatMessage(m["role"], m.get("content") or "", m.get("tool_calls"),
+                                      m.get("tool_call_id"), m.get("name")) for m in full_messages],
+                tools=self.chat_tools,
+                temperature=self.config.model_params.temperature,
+                max_tokens=self.config.context.max_ai_response_token,
+                reasoning_effort=self.config.model_params.reasoning_effort,
+            )
+            response_message = await provider.complete(request)
+            new_messages.append(response_message.assistant_message)
+            response_message_content = self._clean_response(response_message.text)
 
             empty_response_counter = 0
             while response_message.tool_calls or response_message_content == "":
-                full_messages.append(response_message.model_dump())
+                request.messages.append(ChatMessage("assistant", response_message.text,
+                                                    response_message.assistant_message.get("tool_calls")))
                 
                 if response_message_content == "" and not response_message.tool_calls:
                     empty_response_counter += 1
@@ -506,20 +492,15 @@ class LLMClient:
                         break
                 
                 tool_results = await self._execute_tools(response_message.tool_calls, tool_context)
-                full_messages.extend(tool_results)
+                request.messages.extend(ChatMessage(**m) for m in tool_results)
                 new_messages.extend(tool_results)
 
-                # Update messages for next call
-                kwargs["messages"] = full_messages
-                
-                # Get next response from AI
-                response = await self.client.chat.completions.create(**kwargs)
-                response_message = response.choices[0].message
-                new_messages.append(response_message.model_dump())
+                response_message = await provider.complete(request)
+                new_messages.append(response_message.assistant_message)
                 if response_message_content == "":
-                    response_message_content = self._clean_response(response_message.content or "")
+                    response_message_content = self._clean_response(response_message.text)
                 else:
-                    response_message_content += "\n" + self._clean_response(response_message.content or "")
+                    response_message_content += "\n" + self._clean_response(response_message.text)
             
             return response_message_content, new_messages
 
@@ -559,17 +540,12 @@ Use the provided tools to take action.
         ]
 
         try:
-            kwargs = {
-                "model": self.config.tool_model.model,
-                "messages": messages,
-                "tools": self.maintenance_tools,
-                "tool_choice": "auto",
-                "temperature": 0.3,
-            }
-
-            response = await self.tool_client.chat.completions.create(**kwargs)
-            
-            response_message = response.choices[0].message
+            response_message = await self.memory_manager.tool_provider.complete(ChatRequest(
+                model=self.config.tool_model_name(),
+                messages=[ChatMessage(**message) for message in messages],
+                tools=self.maintenance_tools,
+                temperature=0.3,
+            ))
             if response_message.tool_calls:
                 await self._execute_tools(response_message.tool_calls)
                   

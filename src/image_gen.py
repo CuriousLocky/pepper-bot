@@ -102,8 +102,8 @@ async def _request_image(prompt: str, config: Config, *, edit: bool, references:
 
     try:
         async with AsyncOpenAI(
-            api_key=settings.api_key or config.api.key,
-            base_url=settings.api_url or config.api.url,
+            api_key=settings.api_key or config.api.openai_key or None,
+            base_url=settings.api_url or config.api.openai_url or None,
             timeout=settings.timeout_seconds,
         ) as client:
             params = dict(settings.request_params)

@@ -197,7 +197,7 @@ class SpamModeration:
             self._finish(case, "cleared")
             return
         result = await self.tool_provider.complete(ChatRequest(
-            model=self.config.tool_model.model or self.config.chat_model(),
+            model=self.config.tool_model_name(),
             messages=[
                 ChatMessage(role="system", content=Path(self.settings.classifier_prompt_path).read_text(encoding="utf-8")),
                 ChatMessage(role="user", content=profile.content()),

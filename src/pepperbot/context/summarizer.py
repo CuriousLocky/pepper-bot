@@ -40,7 +40,7 @@ class ThreadSummarizer:
         try:
             result = await self.provider.complete(
                 ChatRequest(
-                    model=self.config.tool_model.model or self.config.chat_model(),
+                    model=self.config.tool_model_name(),
                     messages=[ChatMessage(role="user", content=prompt)],
                     allow_tools=False,
                     temperature=0.2,

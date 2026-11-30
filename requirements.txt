@@ -1,5 +1,6 @@
 python-telegram-bot
 openai
+anthropic>=0.84.0
 pyyaml
 pydantic
 pydantic-settings

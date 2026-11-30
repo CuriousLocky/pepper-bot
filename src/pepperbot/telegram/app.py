@@ -21,7 +21,6 @@ from pepperbot.history.models import Actor, ConversationMessage
 from pepperbot.history.store import HistoryStore
 from pepperbot.moderation.service import SpamModeration
 from pepperbot.providers.factory import create_chat_provider
-from pepperbot.providers.openai_chat import OpenAIChatCompletionsProvider
 from pepperbot.telegram.delivery import AdminReporter, TelegramDelivery
 from pepperbot.telegram.parser import UpdateParser
 from pepperbot.telegram.user_info import TelegramUserInfo
@@ -56,11 +55,7 @@ class PepperBotApplication:
             )
             raise
         self.chat_provider = create_chat_provider(self.config)
-        tool_provider = OpenAIChatCompletionsProvider(
-            self.config,
-            api_key=self.config.tool_model.api_key or self.config.chat_api_key(),
-            base_url=self.config.tool_model.api_url or self.config.chat_api_url(),
-        )
+        tool_provider = self.memory.tool_provider
         self.summarizer = ThreadSummarizer(self.config, tool_provider)
         self.context_builder = ContextBuilder(self.config, self.template, self.attachment_store, self.summarizer)
         self.registry = ToolRegistry(self.config)

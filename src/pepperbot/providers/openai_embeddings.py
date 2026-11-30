@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 
 class OpenAIEmbeddingsProvider(EmbeddingProvider):
     def __init__(self, api_key: str, base_url: str):
-        self.client = AsyncOpenAI(api_key=api_key, base_url=base_url)
+        self.client = AsyncOpenAI(api_key=api_key or None, base_url=base_url or None)
 
     async def embed(self, request: EmbeddingRequest) -> EmbeddingResult:
         if request.request_format == "siliconflow_vl":

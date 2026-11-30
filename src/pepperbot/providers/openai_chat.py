@@ -108,7 +108,8 @@ def _content_to_text(content: Any) -> str:
 class OpenAIChatCompletionsProvider(ChatProvider):
     def __init__(self, config: Config, api_key: str | None = None, base_url: str | None = None):
         self.config = config
-        self.client = AsyncOpenAI(api_key=api_key or config.chat_api_key(), base_url=base_url or config.chat_api_url())
+        self.client = AsyncOpenAI(api_key=api_key or config.chat_api_key() or None,
+                                  base_url=base_url or config.chat_api_url() or None)
 
     async def complete(self, request: ChatRequest) -> ChatResult:
         kwargs: Dict[str, Any] = {

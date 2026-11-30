@@ -22,15 +22,28 @@ class AdminConfig(BaseModel):
     context_preview_chars: int = 2000
 
 
+ProviderName = Literal["openai_chat", "openai_responses", "anthropic"]
+
+
 class ApiConfig(BaseModel):
+    provider: ProviderName = "openai_chat"
     url: str
     key: str
     model: str
     supports_vision: bool = False
 
+    @property
+    def openai_key(self) -> str:
+        return self.key if self.provider != "anthropic" else ""
+
+    @property
+    def openai_url(self) -> str:
+        return self.url if self.provider != "anthropic" else ""
+
 
 class ChatBackendConfig(BaseModel):
-    provider: Literal["openai_chat", "openai_responses"] = "openai_chat"
+    provider: Optional[ProviderName] = None
+    prompt_caching: bool = True
     api_url: str = ""
     api_key: str = ""
     model: str = ""
@@ -114,9 +127,11 @@ class ImageEditConfig(ImageBackendConfig):
 
 
 class ToolModelConfig(BaseModel):
+    provider: Optional[ProviderName] = None
+    prompt_caching: bool = True
     api_url: str = ""
     api_key: str = ""
-    model: str = "gpt-4o-mini"
+    model: Optional[str] = None
     supports_vision: bool = False
 
 
@@ -176,45 +191,68 @@ class AttachmentConfig(BaseModel):
     root_path: str = "data/attachments"
 
 
-class Config(BaseModel):
-    bot: BotConfig
+class ChatRoutingConfig(BaseModel):
     api: ApiConfig
-    model_params: ModelParams = Field(default_factory=ModelParams)
-    context: ContextConfig = Field(default_factory=ContextConfig)
-    memory: MemoryConfig = Field(default_factory=MemoryConfig)
-    search: SearchConfig = Field(default_factory=SearchConfig)
-    image_generation: ImageGenerationConfig = Field(default_factory=ImageGenerationConfig)
-    image_edit: ImageEditConfig = Field(default_factory=ImageEditConfig)
     tool_model: ToolModelConfig = Field(default_factory=ToolModelConfig)
-    black_list: BlackListConfig = Field(default_factory=BlackListConfig)
-    skills: SkillsConfig = Field(default_factory=SkillsConfig)
-    admin: AdminConfig = Field(default_factory=AdminConfig)
-    telegram: TelegramConfig = Field(default_factory=TelegramConfig)
-    response: ResponseConfig = Field(default_factory=ResponseConfig)
     chat_backend: ChatBackendConfig = Field(default_factory=ChatBackendConfig)
-    embedding_backend: EmbeddingBackendConfig = Field(default_factory=EmbeddingBackendConfig)
-    attachments: AttachmentConfig = Field(default_factory=AttachmentConfig)
-    spam_detection: SpamDetectionConfig = Field(default_factory=SpamDetectionConfig)
+
+    def chat_provider_name(self) -> ProviderName:
+        return self.chat_backend.provider or self.api.provider
 
     def chat_api_url(self) -> str:
-        return self.chat_backend.api_url or self.api.url
+        return self.chat_backend.api_url or (self.api.url if self.chat_provider_name() == self.api.provider else "")
 
     def chat_api_key(self) -> str:
-        return self.chat_backend.api_key or self.api.key
+        return self.chat_backend.api_key or (self.api.key if self.chat_provider_name() == self.api.provider else "")
 
     def chat_model(self) -> str:
-        return self.chat_backend.model or self.api.model
+        if self.chat_backend.model:
+            return self.chat_backend.model
+        if self.chat_provider_name() != self.api.provider:
+            raise ValueError("Set chat_backend.model when overriding api.provider")
+        return self.api.model
+
+    def tool_model_name(self) -> str:
+        tool = self.tool_model
+        if tool.model:
+            return tool.model
+        provider = tool.provider or self.api.provider
+        if provider == "openai_chat" and tool.model is None:
+            return "gpt-4o-mini"
+        if provider == self.chat_provider_name():
+            return self.chat_model()
+        if provider == self.api.provider:
+            return self.api.model
+        raise ValueError("Set tool_model.model for the selected tool_model.provider")
 
     def chat_supports_vision(self) -> bool:
         if self.chat_backend.supports_vision is not None:
             return self.chat_backend.supports_vision
         return self.api.supports_vision
 
+
+class Config(ChatRoutingConfig):
+    bot: BotConfig
+    model_params: ModelParams = Field(default_factory=ModelParams)
+    context: ContextConfig = Field(default_factory=ContextConfig)
+    memory: MemoryConfig = Field(default_factory=MemoryConfig)
+    search: SearchConfig = Field(default_factory=SearchConfig)
+    image_generation: ImageGenerationConfig = Field(default_factory=ImageGenerationConfig)
+    image_edit: ImageEditConfig = Field(default_factory=ImageEditConfig)
+    black_list: BlackListConfig = Field(default_factory=BlackListConfig)
+    skills: SkillsConfig = Field(default_factory=SkillsConfig)
+    admin: AdminConfig = Field(default_factory=AdminConfig)
+    telegram: TelegramConfig = Field(default_factory=TelegramConfig)
+    response: ResponseConfig = Field(default_factory=ResponseConfig)
+    embedding_backend: EmbeddingBackendConfig = Field(default_factory=EmbeddingBackendConfig)
+    attachments: AttachmentConfig = Field(default_factory=AttachmentConfig)
+    spam_detection: SpamDetectionConfig = Field(default_factory=SpamDetectionConfig)
+
     def embedding_api_url(self) -> str:
-        return self.embedding_backend.api_url or self.api.url
+        return self.embedding_backend.api_url or self.api.openai_url
 
     def embedding_api_key(self) -> str:
-        return self.embedding_backend.api_key or self.api.key
+        return self.embedding_backend.api_key or self.api.openai_key
 
     def embedding_model(self) -> str:
         return self.embedding_backend.model

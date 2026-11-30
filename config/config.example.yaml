@@ -17,8 +17,10 @@ admin:
   context_preview_chars: 2000
 
 api:
-  # Default OpenAI-compatible chat settings. These are used as fallbacks by chat_backend,
-  # embedding_backend, image_generation, and tool_model when their endpoint/key/model is empty.
+  # Default for chat_backend and tool_model: openai_chat or anthropic.
+  # For Anthropic set a Claude model and its base URL (or "" for the SDK default).
+  # Embeddings and image generation/editing require separate OpenAI-compatible settings in that case.
+  provider: "openai_chat"
   url: "https://api.openai.com/v1"
   key: "${PEPPER_API_KEY}"
   model: "gpt-4o-mini"
@@ -26,9 +28,11 @@ api:
   supports_vision: false
 
 chat_backend:
-  # Available now: openai_chat. Planned: openai_responses.
-  provider: "openai_chat"
-  # Leave empty to use api.url/api.key/api.model.
+  # Available: openai_chat, anthropic (native Messages API).
+  provider: null # Inherit api.provider. If overriding it, specify a matching model.
+  # URL/key inherit only for the same provider, otherwise use SDK defaults.
+  # Custom Anthropic URL is a base URL, e.g. https://api.anthropic.com (no /v1).
+  prompt_caching: true # Anthropic ephemeral prompt cache (5 minutes)
   api_url: ""
   api_key: ""
   model: ""
@@ -177,10 +181,13 @@ image_edit:
   resolution_scale: 0.5
 
 tool_model:
-  # Used for history summarization and maintenance tasks. Leave endpoint/key empty to use api.url/api.key.
+  # Summarization, spam classification, and memory maintenance.
+  provider: null # Inherit api.provider independently of chat_backend.provider.
+  # Empty URL/key reuse matching chat settings, then matching api settings.
+  prompt_caching: true # Anthropic only
   api_url: ""
   api_key: ""
-  model: "gpt-4o-mini"
+  model: null # Defaults to gpt-4o-mini for OpenAI, or the matching Claude model.
   # Enables profile-photo input for the standalone new-member spam classifier.
   supports_vision: false
 
