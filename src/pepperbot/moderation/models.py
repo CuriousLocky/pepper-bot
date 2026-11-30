@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Type, TypeVar
 
@@ -50,6 +50,7 @@ class SpamCase(BaseModel):
     outcome: Optional[CaseOutcome] = None
     outcome_reason: str = ""
     last_error: str = ""
+    finished_at: Optional[datetime] = None
 
     @property
     def active(self) -> bool:
@@ -65,11 +66,33 @@ class SpamCaseStore:
             self.cases = {key: SpamCase.model_validate(value) for key, value in data["cases"].items()}
 
     def save(self) -> None:
+        self._write(self.cases)
+
+    def prune_expired(self, retention_days: int) -> set[str]:
+        cutoff = utc_now() - timedelta(days=retention_days)
+        expired = set()
+        for key, case in self.cases.items():
+            if case.active:
+                continue
+            # Older state files have no completion timestamp. Use the latest
+            # recorded review deadline or join time as an approximation.
+            timestamp = case.finished_at or case.final_deadline or case.deadline or case.joined_at
+            if timestamp.tzinfo is None:
+                timestamp = timestamp.replace(tzinfo=timezone.utc)
+            if timestamp <= cutoff:
+                expired.add(key)
+        if expired:
+            retained = {key: case for key, case in self.cases.items() if key not in expired}
+            self._write(retained)
+            self.cases = retained
+        return expired
+
+    def _write(self, cases: Dict[str, SpamCase]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         temp = self.path.with_suffix(self.path.suffix + ".tmp")
         temp.write_text(json.dumps({
             "version": 1,
-            "cases": {key: case.model_dump(mode="json") for key, case in self.cases.items()},
+            "cases": {key: case.model_dump(mode="json") for key, case in cases.items()},
         }, ensure_ascii=False, indent=2), encoding="utf-8")
         temp.replace(self.path)
 

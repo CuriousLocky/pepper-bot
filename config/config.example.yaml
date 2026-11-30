@@ -192,6 +192,8 @@ tool_model:
   supports_vision: false
 
 spam_detection:
+  # Completed cases are removed by hourly maintenance. Active cases are always kept.
+  log_retention_days: 3
   # Requires Pepper to be a group admin with Ban/Restrict Users rights.
   # Non-admin chats are skipped before profile lookup or classification.
   # Ban uses revoke_messages=true to remove the banned member's chat messages.

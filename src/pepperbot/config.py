@@ -137,6 +137,7 @@ class ToolModelConfig(BaseModel):
 
 class SpamDetectionConfig(BaseModel):
     enabled: bool = False
+    log_retention_days: int = Field(default=3, gt=0)
     review_delay_minutes: float = Field(default=10, gt=0)
     final_review_delay_minutes: float = Field(default=1, gt=0)
     classifier_prompt_path: str = "config/spam_classifier.txt"

@@ -20,6 +20,7 @@ from pepperbot.history.attachments import AttachmentStore
 from pepperbot.history.models import Actor, ConversationMessage
 from pepperbot.history.store import HistoryStore
 from pepperbot.moderation.service import SpamModeration
+from pepperbot.moderation.models import SpamCaseStore
 from pepperbot.providers.factory import create_chat_provider
 from pepperbot.telegram.delivery import AdminReporter, TelegramDelivery
 from pepperbot.telegram.parser import UpdateParser
@@ -333,6 +334,14 @@ class PepperBotApplication:
         self.blacklist.discard(user_id)
 
     async def scheduled_maintenance(self, context: ContextTypes.DEFAULT_TYPE):
+        try:
+            if self.moderation is not None:
+                self.moderation.prune_expired_cases()
+            else:
+                settings = self.config.spam_detection
+                SpamCaseStore(settings.state_path).prune_expired(settings.log_retention_days)
+        except (OSError, ValueError):
+            logger.exception("Could not clean up expired spam cases")
         self.history.clean_expired()
         expired_events = self.memory.check_expirations(self.config.memory.short.expiration_days)
         if expired_events:

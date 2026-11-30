@@ -15,7 +15,7 @@ from pepperbot.conversation.service import ConversationRuntime, ConversationServ
 from pepperbot.history.attachments import AttachmentStore
 from pepperbot.history.models import TelegramRef
 from pepperbot.history.store import HistoryStore
-from pepperbot.moderation.models import SpamCaseStore, utc_now
+from pepperbot.moderation.models import SpamCase, SpamCaseStore, utc_now
 from pepperbot.moderation.service import SpamModeration
 from pepperbot.providers.base import ChatResult
 from pepperbot.telegram.delivery import TelegramDelivery
@@ -45,6 +45,27 @@ class Provider:
     async def complete(self, request):
         self.requests.append(request)
         return ChatResult(text=self.responses.pop(0))
+
+
+def test_case_log_retention(tmp_path, monkeypatch):
+    now = utc_now()
+    monkeypatch.setattr("pepperbot.moderation.models.utc_now", lambda: now)
+    store = SpamCaseStore(tmp_path / "cases.json")
+    old = now - timedelta(days=10)
+    cases = {
+        "expired": {"status": "banned", "finished_at": now - timedelta(days=3)},
+        "recent": {"status": "cancelled", "finished_at": now - timedelta(days=2)},
+        "legacy": {"status": "cleared"},
+        "legacy_recent": {"status": "banned", "final_deadline": now},
+        "active": {"status": "announcing", "outcome": "banned"},
+    }
+    for key, fields in cases.items():
+        store.cases[key] = SpamCase(id=key, chat_id=-1, user_id=1, user={}, joined_at=old, **fields)
+    store.save()
+    assert store.prune_expired(3) == {"expired", "legacy"}
+    assert set(SpamCaseStore(store.path).cases) == {"recent", "legacy_recent", "active"}
+    assert not store.prune_expired(3)
+    assert store.prune_expired(1) == {"recent"}
 
 
 def setup_moderation(tmp_path, classification=None, review=None, vision=True):

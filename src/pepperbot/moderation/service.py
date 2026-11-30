@@ -43,6 +43,10 @@ class SpamModeration:
     def allowed_chat(self, chat_id: int) -> bool:
         return chat_id < 0 and (not self.config.bot.chat_whitelist or chat_id in self.config.bot.chat_whitelist)
 
+    def prune_expired_cases(self) -> None:
+        for case_id in self.store.prune_expired(self.settings.log_retention_days):
+            self._locks.pop(case_id, None)
+
     async def _bot_is_admin(self, bot, chat_id: int) -> bool:
         member = await bot.get_chat_member(chat_id=chat_id, user_id=bot.id)
         return member.status == "administrator"
@@ -388,6 +392,7 @@ class SpamModeration:
 
     def _finish(self, case: SpamCase, status: CaseStatus) -> None:
         case.status = status
+        case.finished_at = utc_now()
         if case.thread_id:
             thread = self.history.get_thread(case.thread_id)
             if thread:
